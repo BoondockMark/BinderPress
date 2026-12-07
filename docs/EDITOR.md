@@ -123,10 +123,11 @@ proof out of date and disables its download until you rebuild. Downloads are nam
 **Handout details** opens a form for the title, version, review date, reviewers,
 and structured sources. Choose a source type to see the relevant fields; add or
 remove sources as needed. **Check approval readiness** checks the form against
-source approval requirements without changing status or saving. **Apply details**
-updates the editing buffer; **Save** writes it to disk. Code, section, private
-flags, proof records, and other metadata remain intact. Malformed YAML must first
-be corrected in Source mode. The publishing build still verifies the proof record.
+source approval requirements and the proof record. **Apply details** updates the
+editing buffer, and **Save** writes it to disk. Build and physically check the PDF
+while the handout is **Under review**. Add the completed proof record and its
+`proofRecord` path in Source mode before saving as **Approved**. The PDF build
+verifies that the record matches the generated PDF checksum.
 
 **Undo** and **Redo** share an in-memory history across Visual and Source mode,
 including formatting, component, image, status, and details changes. Use

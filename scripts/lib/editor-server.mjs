@@ -7,7 +7,7 @@ import http from 'node:http';
 import path from 'node:path';
 import os from 'node:os';
 import puppeteer from 'puppeteer';
-import { browserOptions, copyAssets, openPrintPage, prepareDirectories, prepareDocumentValidation, validateDocument } from './artifact-generation.mjs';
+import { browserOptions, copyAssets, openPrintPage, prepareDirectories, prepareDocumentValidation, readApprovalRecord, validateDocument } from './artifact-generation.mjs';
 import { loadAssetManifests, readAssetBytes } from './asset-validation.mjs';
 import { renderHandoutSource } from './content-rendering.mjs';
 import { loadBuildContent } from './private-content.mjs';
@@ -169,9 +169,14 @@ export async function createEditorServer({ root, privateDirectory, publicOnly = 
     }
     const requestManifests = combinedManifests(value);
     const prepared = prepareDocumentValidation({ source: value.source, sourcePath: value.path, template, manifests: requestManifests });
-    if (prepared.issues.length || value.phase === 'syntax') {
-      return { phase: 'syntax', valid: !prepared.issues.length, issues: prepared.issues };
+    if (prepared.issues.length) return { phase: 'syntax', valid: false, issues: prepared.issues };
+    try {
+      await readApprovalRecord(documentRoot(value.path), prepared.document.meta);
+    } catch (error) {
+      const issue = { severity: 'error', type: 'approval', code: prepared.document.meta.code, sourcePath: value.path, message: error.message };
+      return { phase: 'syntax', valid: false, issues: [issue] };
     }
+    if (value.phase === 'syntax') return { phase: 'syntax', valid: true, issues: [] };
     const generation = requestId;
     const resources = await validationResources();
     if (closing) throw Object.assign(Error('Editor server is closing'), { status: 503 });
@@ -413,7 +418,8 @@ export async function createEditorServer({ root, privateDirectory, publicOnly = 
             const error = status === 'approved'
               ? 'Approved handouts must pass validation. Change the status to draft or under-review, or complete the approval requirements.'
               : 'Handouts with invalid or missing status metadata must pass validation. Change the status to draft or under-review, then correct the remaining validation errors.';
-            return json(response, 422, { error });
+            const approvalIssue = syntax.issues.find(issue => issue.type === 'approval');
+            return json(response, 422, { error: approvalIssue?.message ?? error });
           }
           const current = await fs.readFile(file, 'utf8');
           if (revision(current) !== value.revision) return json(response, 409, { error: 'File changed on disk; compare changes before saving' });

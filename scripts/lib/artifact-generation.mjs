@@ -352,33 +352,50 @@ export async function lintLayouts({ root, outputRoot, documents, manifests }) {
   }
 }
 
+export async function readApprovalRecord(contentRoot, meta) {
+  if (meta.status !== 'approved') return null;
+  if (typeof meta.proofRecord !== 'string' || !meta.proofRecord.trim()) {
+    throw Error(`${meta.code}: approved handouts require proofRecord metadata. Set the status to Under review to build the PDF for physical proofing.`);
+  }
+  const recordPath = path.resolve(contentRoot, meta.proofRecord);
+  if (!recordPath.startsWith(path.resolve(contentRoot, 'docs/publishing/proofs') + path.sep)) {
+    throw Error(`${meta.code}: proofRecord must be under docs/publishing/proofs/`);
+  }
+  let record;
+  try {
+    record = await fs.readFile(recordPath, 'utf8');
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    throw Error(`${meta.code}: proof record not found at ${meta.proofRecord}`);
+  }
+  const field = name => record.match(new RegExp(`^${name}:\\s*["']?([^\\n"']+)["']?\\s*$`, 'm'))?.[1].trim();
+  const expected = { handoutCode: meta.code, pdfPath: `docs/pdfs/${meta.code}.pdf` };
+  for (const [name, value] of Object.entries(expected)) {
+    if (field(name) !== value) throw Error(`${meta.code}: proof record ${name} must be ${value}`);
+  }
+  for (const name of ['sourceCommit', 'pdfSha256', 'printerModel', 'driverOrApplication', 'paperSize', 'scaling', 'duplex', 'reviewer', 'date', 'grayscaleOutcome', 'punchClearanceOutcome', 'measuredAlignment']) {
+    if (!field(name)) throw Error(`${meta.code}: proof record is missing ${name}`);
+  }
+  if (!/^[0-9a-f]{40}$/.test(field('sourceCommit'))) {
+    throw Error(`${meta.code}: proof record sourceCommit must be a full Git commit SHA`);
+  }
+  if (!/^[0-9a-f]{64}$/.test(field('pdfSha256'))) {
+    throw Error(`${meta.code}: proof record pdfSha256 must be a lowercase SHA-256 checksum`);
+  }
+  if (!/^pass\b/i.test(field('grayscaleOutcome')) || !/^pass\b/i.test(field('punchClearanceOutcome'))) {
+    throw Error(`${meta.code}: approved proof outcomes must begin with PASS`);
+  }
+  return { pdfPath: expected.pdfPath, pdfSha256: field('pdfSha256') };
+}
+
 export async function validateApprovals(root, outputRoot, documents) {
   for (const { meta, contentRoot = root } of documents) {
-    if (meta.status !== 'approved') continue;
-    if (!meta.proofRecord) throw Error(`${meta.code}: approved handouts require proofRecord metadata`);
-    const recordPath = path.resolve(contentRoot, meta.proofRecord);
-    if (!recordPath.startsWith(path.join(contentRoot, 'docs/publishing/proofs') + path.sep)) {
-      throw Error(`${meta.code}: proofRecord must be under docs/publishing/proofs/`);
-    }
-    const record = await fs.readFile(recordPath, 'utf8');
-    const field = name => record.match(new RegExp(`^${name}:\\s*["']?([^\\n"']+)["']?\\s*$`, 'm'))?.[1].trim();
-    const expected = { handoutCode: meta.code, pdfPath: `docs/pdfs/${meta.code}.pdf` };
-    for (const [name, value] of Object.entries(expected)) {
-      if (field(name) !== value) throw Error(`${meta.code}: proof record ${name} must be ${value}`);
-    }
-    for (const name of ['sourceCommit', 'pdfSha256', 'printerModel', 'driverOrApplication', 'paperSize', 'scaling', 'duplex', 'reviewer', 'date', 'grayscaleOutcome', 'punchClearanceOutcome', 'measuredAlignment']) {
-      if (!field(name)) throw Error(`${meta.code}: proof record is missing ${name}`);
-    }
-    if (!/^[0-9a-f]{40}$/.test(field('sourceCommit'))) {
-      throw Error(`${meta.code}: proof record sourceCommit must be a full Git commit SHA`);
-    }
+    const record = await readApprovalRecord(contentRoot, meta);
+    if (!record) continue;
     const pdf = await fs.readFile(path.join(outputRoot, 'pdfs', `${meta.code}.pdf`));
     const checksum = createHash('sha256').update(pdf).digest('hex');
-    if (field('pdfSha256') !== checksum) {
-      throw Error(`${meta.code}: proof record checksum does not match ${expected.pdfPath}`);
-    }
-    if (!/^pass\b/i.test(field('grayscaleOutcome')) || !/^pass\b/i.test(field('punchClearanceOutcome'))) {
-      throw Error(`${meta.code}: approved proof outcomes must begin with PASS`);
+    if (record.pdfSha256 !== checksum) {
+      throw Error(`${meta.code}: proof record checksum does not match ${record.pdfPath}`);
     }
   }
 }
