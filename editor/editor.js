@@ -1142,7 +1142,7 @@ document.querySelector('#check-approval').addEventListener('click', async () => 
   output.textContent = 'Checking approval requirements…';
   try {
     const result = await request('/api/validate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...detailsSnapshot, source: setHandoutStatus(updateMetadataFields(detailsSnapshot.source, collectDetails()), 'approved'), phase: 'syntax', session: `${session}-approval` }) });
-    output.textContent = result.valid ? 'These details pass source approval checks. The publishing build must also verify the proof record and layout.' : result.issues.map(issue => issue.message).join(' ');
+    output.textContent = result.valid ? 'Source and proof record checks passed. Build the PDF to verify its checksum and layout.' : result.issues.map(issue => issue.message).join(' ');
     output.textContent += ' This check does not change the document status or save changes.';
   } catch (error) { output.textContent = error.message; }
 });

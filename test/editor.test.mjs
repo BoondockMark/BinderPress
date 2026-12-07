@@ -1493,15 +1493,29 @@ test('PDF proof snapshots pending images even if the upload is discarded during 
 });
 
 test('approved PDF proofs enforce proof records and exact PDF checksums', { timeout: 60_000 }, async t => {
-  const { base, root, source } = await setup(t);
+  const { base, file, root, source } = await setup(t);
   const session = 'proof-approval-session';
   const approved = source.replace('status: draft', 'status: approved').replace('editor: Unassigned', 'editor: Alice').replace('subjectMatter: Unassigned', 'subjectMatter: Bob');
-  const missing = await libraryPost(base, '/api/proofs/start', { path: 'handouts/section/example.md', session, source: approved });
+  const handoutPath = 'handouts/section/example.md';
+  const opened = await (await fetch(`${base}/api/handout?path=${encodeURIComponent(handoutPath)}`)).json();
+  const validate = source => libraryPost(base, '/api/validate', { path: handoutPath, session, source, phase: 'syntax' });
+  const save = source => libraryPost(base, '/api/save', { ...opened, path: handoutPath, session, source });
+  const missingRecord = await validate(approved);
+  assert.equal(missingRecord.data.valid, false);
+  assert.match(missingRecord.data.issues[0].message, /require proofRecord/);
+  const blockedSave = await save(approved);
+  assert.equal(blockedSave.status, 422);
+  assert.match(blockedSave.data.error, /require proofRecord/);
+  assert.equal(await fs.readFile(file, 'utf8'), source);
+  const missing = await libraryPost(base, '/api/proofs/start', { path: handoutPath, session, source: approved });
   const rejected = await waitForPdfProof(base, missing.data, session);
   assert.equal(rejected.state, 'failed');
   assert.match(rejected.error, /require proofRecord/);
   assert.equal((await downloadPdfProof(base, rejected, session)).status, 409);
   const candidate = approved.replace('status: approved', 'status: approved\nproofRecord: docs/publishing/proofs/candidate.md');
+  const notFound = await validate(candidate);
+  assert.equal(notFound.data.valid, false);
+  assert.match(notFound.data.issues[0].message, /proof record not found/);
   const directory = path.join(root, 'docs/publishing/proofs'); await fs.mkdir(directory, { recursive: true });
   const record = `handoutCode: STH-001\npdfPath: docs/pdfs/STH-001.pdf\nsourceCommit: ${'a'.repeat(40)}\npdfSha256: CHECKSUM\nprinterModel: Test\ndriverOrApplication: Test\npaperSize: Letter\nscaling: 100%\nduplex: Long edge\nreviewer: Alice\ndate: 2026-10-26\ngrayscaleOutcome: PASS\npunchClearanceOutcome: PASS\nmeasuredAlignment: PASS\n`;
   await fs.writeFile(path.join(directory, 'candidate.md'), record.replace('CHECKSUM', '0'.repeat(64)));
@@ -1515,6 +1529,9 @@ test('approved PDF proofs enforce proof records and exact PDF checksums', { time
   const result = await waitForPdfProof(base, valid.data, session);
   assert.equal(result.state, 'ready', JSON.stringify(result));
   assert.equal(result.pdfSha256, checksum);
+  assert.equal((await validate(candidate)).data.valid, true);
+  assert.equal((await save(candidate)).status, 200);
+  assert.equal(await fs.readFile(file, 'utf8'), candidate);
 });
 
 test('PDF jobs can be cancelled and active builds are bounded', { timeout: 60_000 }, async t => {
